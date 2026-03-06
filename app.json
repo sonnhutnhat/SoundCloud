@@ -27,7 +27,8 @@
       "favicon": "./assets/img/favicon.png"
     },
     "plugins": [
-      "expo-asset"
+      "expo-asset",
+      "expo-audio"
     ]
   }
 }
