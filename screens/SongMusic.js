@@ -3,74 +3,92 @@ import { View, Text, Image, Pressable, TouchableOpacity, StyleSheet, SafeAreaVie
 import { LinearGradient } from "expo-linear-gradient";
 import { useNavigation } from "@react-navigation/native";
 import { Entypo, Feather, Ionicons, AntDesign, FontAwesome } from "@expo/vector-icons";
-import { Audio } from 'expo-av';
+import { useAudioPlayer } from 'expo-audio';  // ← Thay import này
 
 // Define circleSize here
 const circleSize = 12;
 
 const SongMusic = ({ route }) => {
-  const { album } = route.params;
+  const { album, song } = route.params;  // album và song từ params
   const navigation = useNavigation();
 
-  const [sound, setSound] = useState();
+  const player = useAudioPlayer();  // Hook chính của expo-audio
+
   const [playing, setPlaying] = useState(false);
   const [currentSongIndex, setCurrentSongIndex] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [totalDuration, setTotalDuration] = useState(0);
 
+  // Cleanup khi component unmount
   useEffect(() => {
-    return sound
-      ? () => {
-          sound.unloadAsync();
-        }
-      : undefined;
-  }, [sound]);
+    return () => {
+      player.unload();  // unload để giải phóng tài nguyên
+    };
+  }, [player]);
 
+  // Load và play bài hát
   const PlaySong = async (path, index) => {
-    if (sound) {
-      if (playing) {
-        await sound.pauseAsync();
-      } else {
-        await sound.playAsync();
+    try {
+      // Nếu đang phát bài khác, unload trước
+      if (player.loaded) {
+        await player.unload();
       }
-      setPlaying(!playing);
-    } else {
-      const { sound: newSound } = await Audio.Sound.createAsync(
-        { uri: path },
-        { shouldPlay: true },
-        (status) => {
-          if (status.isLoaded) {
-            setTotalDuration(status.durationMillis);
-          }
-        }
-      );
-      newSound.setOnPlaybackStatusUpdate((status) => {
+
+      // Load bài hát mới
+      await player.load(path);  // path là URI từ SoundCloud hoặc local
+
+      // Optional: set metadata cho lock screen / notification
+      player.setMetadata({
+        title: song.name || "Unknown Track",
+        artist: song.artist || "Unknown Artist",
+        artwork: song.image,  // URL hình ảnh nếu có
+      });
+
+      await player.play();
+      setPlaying(true);
+      setCurrentSongIndex(index);
+
+      // Theo dõi progress
+      player.setOnPlaybackStatusUpdate((status) => {
         if (status.isLoaded) {
-          setCurrentTime(status.positionMillis);
+          setCurrentTime(status.positionMillis || 0);
+          setTotalDuration(status.durationMillis || 0);
         }
       });
-      setSound(newSound);
-      setPlaying(true);
+    } catch (error) {
+      console.error("Error playing song:", error);
     }
-    setCurrentSongIndex(index);
+  };
+
+  // Toggle play/pause
+  const togglePlayPause = async () => {
+    if (player.loaded) {
+      if (playing) {
+        await player.pause();
+      } else {
+        await player.play();
+      }
+      setPlaying(!playing);
+    }
   };
 
   const handleNextSong = () => {
-    if (album && album.songs && currentSongIndex + 1 < album.songs.length) {
-      const nextSong = album.songs[currentSongIndex + 1];
-      setCurrentSongIndex((prevIndex) => prevIndex + 1);
-      PlaySong(nextSong.path, currentSongIndex + 1);
+    if (album?.songs && currentSongIndex + 1 < album.songs.length) {
+      const nextIndex = currentSongIndex + 1;
+      const nextSong = album.songs[nextIndex];
+      setCurrentSongIndex(nextIndex);
+      PlaySong(nextSong.path, nextIndex);
     }
   };
-  
+
   const handlePreviousSong = () => {
-    if (album && album.songs && currentSongIndex > 0) {
-      const previousSong = album.songs[currentSongIndex - 1];
-      setCurrentSongIndex((prevIndex) => prevIndex - 1);
-      PlaySong(previousSong.path, currentSongIndex - 1);
+    if (album?.songs && currentSongIndex > 0) {
+      const prevIndex = currentSongIndex - 1;
+      const prevSong = album.songs[prevIndex];
+      setCurrentSongIndex(prevIndex);
+      PlaySong(prevSong.path, prevIndex);
     }
   };
-  
 
   const formatTime = (time) => {
     const minutes = Math.floor(time / 60000);
@@ -171,12 +189,14 @@ const SongMusic = ({ route }) => {
             </TouchableOpacity>
             <Entypo name="dots-three-vertical" size={24} color="white" />
           </View>
+
           <View style={styles.content}>
-            <Image style={styles.albumImage} source={{ uri: route.params.song.image }} />
+            <Image style={styles.albumImage} source={{ uri: song.image }} />
+
             <View style={styles.infoContainer}>
               <View style={styles.textContainer}>
-                <Text style={styles.title}>{route.params.song.name}</Text>
-                <Text style={styles.artist}>{route.params.song.artist}</Text>
+                <Text style={styles.title}>{song.name}</Text>
+                <Text style={styles.artist}>{song.artist}</Text>
               </View>
               <View style={styles.actions}>
                 <TouchableOpacity>
@@ -185,12 +205,13 @@ const SongMusic = ({ route }) => {
                 <AntDesign name="sharealt" size={24} color="white" />
               </View>
             </View>
+
             <View style={styles.progressBarContainer}>
               <View style={styles.progressBar}>
                 <View
                   style={{
                     ...styles.progressIndicator,
-                    width: `${(currentTime / totalDuration) * 100}%`,
+                    width: totalDuration > 0 ? `${(currentTime / totalDuration) * 100}%` : "0%",
                   }}
                 />
               </View>
@@ -199,6 +220,7 @@ const SongMusic = ({ route }) => {
                 <Text style={styles.time}>{formatTime(totalDuration)}</Text>
               </View>
             </View>
+
             <View style={styles.controls}>
               <Pressable>
                 <Entypo name="shuffle" size={26} color="white" />
@@ -206,7 +228,7 @@ const SongMusic = ({ route }) => {
               <Pressable onPress={handlePreviousSong}>
                 <Ionicons name="play-skip-back" size={30} color="white" />
               </Pressable>
-              <TouchableOpacity onPress={() => PlaySong(route.params.song.path, currentSongIndex)}>
+              <TouchableOpacity onPress={togglePlayPause}>
                 {playing ? (
                   <AntDesign name="pausecircleo" size={60} color="white" />
                 ) : (
